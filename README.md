@@ -37,20 +37,15 @@ await svc.install({ start: true });
 
 ### Administrator rights
 
-Installing, starting, stopping and removing a service need administrator rights. From a normal terminal each of
-those calls shows one UAC prompt. `install({ start: true })` and `uninstall()` of a running service do their two
-steps behind a single prompt. Run from an elevated terminal to see none, or pass `noElevate` to fail instead of
-prompting.
+Installing, starting, stopping and removing a service need administrator rights. From a normal terminal each of those calls shows one UAC prompt. `install({ start: true })` and `uninstall()` of a running service do their two steps behind a single prompt. Run from an elevated terminal to see none, or pass `noElevate` to fail instead of prompting.
 
-Whether elevation is needed is decided from exit codes and from the rights of the process, never from the text of
-an error message, so it works whatever the display language of Windows.
+Whether elevation is needed is decided from exit codes and from the rights of the process, never from the text of an error message, so it works whatever the display language of Windows.
 
 ### How it works
 
 `install()` creates a folder (by default `daemon`, next to the script) containing:
 
-- `<id>.exe`: a copy of the wrapper (winsv), the process Windows actually runs as the service. A 32-bit Node.js
-  gets the 32-bit wrapper, which is what a 32-bit Windows needs.
+- `<id>.exe`: a copy of the wrapper (winsv), the process Windows actually runs as the service. A 32-bit Node.js gets the 32-bit wrapper, which is what a 32-bit Windows needs.
 - `<id>.xml`: its configuration, generated from the options below
 - `<id>.out.log`, `<id>.err.log`: the output of your script, and `<id>.wrapper.log`
 
@@ -58,8 +53,7 @@ Keep that folder for as long as the service is installed. `uninstall(true)` remo
 
 ### Stopping gracefully
 
-When the service is stopped, your script receives Ctrl+C, which Node.js reports as `SIGINT`. It then has
-`stoptimeout` (15 seconds by default) to finish before it is killed.
+When the service is stopped, your script receives Ctrl+C, which Node.js reports as `SIGINT`. It then has `stoptimeout` (15 seconds by default) to finish before it is killed.
 
 ```js
 process.on('SIGINT', async () => {
@@ -154,11 +148,9 @@ logOnAs: { prompt: 'dialog' }                          // ask for the user name 
 logOnAs: { account: 'corp\\bob', password: process.env.SVC_PASSWORD, allowservicelogon: true }
 ```
 
-- The account is given the "Log on as a service" right, which it needs. `allowservicelogon: false` leaves the
-  rights of the account alone.
+- The account is given the "Log on as a service" right, which it needs. `allowservicelogon: false` leaves the rights of the account alone.
 - `svc.install({ user, password })` sets the account for that installation only and replaces `logOnAs`.
-- A password is **never written to the configuration file** and never appears on a command line: the wrapper
-  reads it from its standard input.
+- A password is **never written to the configuration file** and never appears on a command line: the wrapper reads it from its standard input.
 - Do not keep the password in your source: read it from the environment or a secret store.
 
 ### Methods
@@ -218,8 +210,7 @@ Commands: `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `logs`, 
 
 Use the same `--script`, `--id` (and `--dest` if used) for every command, they locate the wrapper folder.
 
-`--user LocalService` or `--user DOMAIN\name` sets the account. A user account asks for its password when
-installing, unless `--password` or, better, the `WIN_SV_PASSWORD` environment variable provides it.
+`--user LocalService` or `--user DOMAIN\name` sets the account. A user account asks for its password when installing, unless `--password` or, better, the `WIN_SV_PASSWORD` environment variable provides it.
 
 ## Services
 
@@ -242,8 +233,7 @@ await services.restart('Spooler');    // one UAC prompt for both steps
 ```
 
 `state` is one of `running`, `stopped`, `start-pending`, `stop-pending`, `paused`, `pause-pending`, `continue-pending`.
-`start`, `stop` and `restart` reject with code `1060` when the service does not exist, and ask for elevation when
-the current process may not control the service.
+`start`, `stop` and `restart` reject with code `1060` when the service does not exist, and ask for elevation when the current process may not control the service.
 
 ## Processes
 
@@ -284,43 +274,45 @@ await log.success('It worked.'[, code]);
 ```
 
 - Uses `eventcreate`. `code` is the event id, from 1 to 1000 (default 1000).
-- A new source has to be registered by an administrator. Call `registerEventSource()` once (UAC prompt);
-  afterwards writing to the APPLICATION log needs no elevation. Writing to the SYSTEM log always does.
+- A new source has to be registered by an administrator. Call `registerEventSource()` once (UAC prompt); afterwards writing to the APPLICATION log needs no elevation. Writing to the SYSTEM log always does.
 - A source name belongs to one log: the same name cannot be used for both APPLICATION and SYSTEM.
 - A service running as LocalSystem is already elevated and needs none of this.
 
 ## PowerShell
 
 Service and process queries, and the UAC prompts shown by this package, go through PowerShell. PowerShell 7
-(`pwsh`) is used when it is installed, from its default location or from `PATH`; otherwise Windows PowerShell 5.1,
-where Windows still ships it. Set `WIN_SV_POWERSHELL` to the path of the executable to choose it yourself.
+(`pwsh`) is used when it is installed, from its default location or from `PATH`; otherwise Windows PowerShell 5.1, where Windows still ships it. Set `WIN_SV_POWERSHELL` to the path of the executable to choose it yourself.
 
-The process started as administrator is never a `pwsh` found through `PATH`, only one from the default location,
-from `WIN_SV_POWERSHELL`, or Windows PowerShell.
+The process started as administrator is never a `pwsh` found through `PATH`, only one from the default location, from `WIN_SV_POWERSHELL`, or Windows PowerShell.
 The service commands themselves (`install`, `start`, `stop`...) do not need PowerShell.
 
 ### Known issue: elevation blocked by Microsoft Defender
 
-A UAC prompt of this package starts a hidden, elevated PowerShell with its script as an encoded command. Microsoft
-Defender scores such command lines with a machine-learning model and now and then blocks one before the prompt is
-shown. Whether it does depends on the text of the command, so the same call with other arguments goes through.
+A UAC prompt of this package starts a hidden, elevated PowerShell with its script as an encoded command. Microsoft Defender scores such command lines with a machine-learning model and now and then blocks one before the prompt is shown. Whether it does depends on the text of the command, so the same call with other arguments goes through.
 
 - What you see: the call rejects with `This command cannot be run due to the error: Access is denied.` and no
   prompt appears. Defender may show a notification naming `Trojan:Win32/Commando.C!ml` or
   `!#SLF:CMD_HSTR:General.ML.B`, and logs the command line in the event log
   `Microsoft-Windows-Windows Defender/Operational` (events 1116 and 1117).
 - What is affected: `services.start`, `stop` and `restart`, a forced `process.kill`,
-  `EventLogger.registerEventSource()`, the helpers `cmd.elevate`, `cmd.elevateAll` and `cmd.admin`, uninstalling a
-  running service, and `npm run test:acceptance`.
-- What is not: installing, starting and stopping a `Service`. The wrapper asks for administrator rights itself,
-  without PowerShell.
+  `EventLogger.registerEventSource()`, the helpers `cmd.elevate`, `cmd.elevateAll` and `cmd.admin`, uninstalling a running service, and `npm run test:acceptance`.
+- What is not: installing, starting and stopping a `Service`. The wrapper asks for administrator rights itself, without PowerShell.
 - Until this is fixed: run from an elevated terminal, where nothing has to be elevated.
+
+## The wrapper: winsv
+
+Windows cannot run a script as a service directly: a service has to be a program that talks to the service manager. That program is [winsv](https://github.com/vision10/winsv), a small wrapper written in Rust for this package. Each service gets its own copy, which starts your script, writes its output to the log files, passes on the stop request and tells Windows when the script has failed.
+
+- One executable of about 500 KB, with no .NET and no runtime to install. The 64-bit and 32-bit builds of v0.1.1 are bundled; nothing is downloaded when you install the package or a service.
+- The wrapper and your script live and die together: neither can be left running without the other.
+- The password of a service account never appears on a command line.
+- It reads the configuration format of WinSW v3. A few WinSW settings are not supported, see [Differences from WinSW](https://github.com/vision10/winsv#differences-from-winsw).
+
+winsv does not need Node.js or this package. To host any program as a service, copy `winsv.exe` under the name of your service, put an XML file with the same name next to it and run `MyApp.exe install`; see the [winsv README](https://github.com/vision10/winsv#readme).
 
 ## Using another wrapper
 
-The executable copied for each service can be replaced, per service with the `wrapperExe` option or globally with
-the `WIN_SV_EXE` environment variable. A replacement has to read the same configuration file and answer the same
-commands; `tests/acceptance/wrapper.js` states that contract and checks it:
+The executable copied for each service can be replaced, per service with the `wrapperExe` option or globally with the `WIN_SV_EXE` environment variable. A replacement has to read the same configuration file and answer the same commands; `tests/acceptance/wrapper.js` states that contract and checks it:
 
 ```console
 set WIN_SV_EXE=C:\path\to\wrapper.exe
@@ -330,15 +322,11 @@ npm run test:acceptance
 ### WinSW
 
 [WinSW](https://github.com/winsw/winsw) v3, which this package bundled before, still works as a wrapper:
-download `WinSW-net461.exe` or `WinSW-x64.exe` and name it in `wrapperExe`. A wrapper that is not winsv is
-driven like WinSW, which changes a few things:
+download `WinSW-net461.exe` or `WinSW-x64.exe` and name it in `wrapperExe`. A wrapper that is not winsv is driven like WinSW, which changes a few things:
 
-- The options `download` (files fetched before the service starts), `beeponshutdown` and the method
-  `customize()` work. winsv does not have them.
-- `keepDetached` and the `log` options `combine`, `timestamp`, `rollOnStart`, `wrapper` and `keepFiles` for the
-  time based modes are ignored.
-- The password of a service account is passed on the command line of the wrapper while the service is being
-  installed, where other processes of the machine can read it for that moment.
+- The options `download` (files fetched before the service starts), `beeponshutdown` and the method `customize()` work. winsv does not have them.
+- `keepDetached` and the `log` options `combine`, `timestamp`, `rollOnStart`, `wrapper` and `keepFiles` for the time based modes are ignored.
+- The password of a service account is passed on the command line of the wrapper while the service is being installed, where other processes of the machine can read it for that moment.
 - The account is given the "Log on as a service" right only with `allowservicelogon: true`.
 - The .NET build needs .NET Framework 4.6.1 or newer.
 
