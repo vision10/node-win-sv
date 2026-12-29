@@ -123,13 +123,46 @@ Only `id` (or `name`) and `script` (or `execPath`) are required.
   autoRefresh: true,
   interactive: false,
   keepDetached: false,                   // true: processes started detached (and unref'd) are not stopped with the service
+  healthCheck: 'http://127.0.0.1:3000/health', // see "Failures and restarts"
 }
 ```
 
-Arguments given as an array are quoted for you; a string is used as written.
-The wrapper expands `%NAME%` environment variables found in any value.
+Arguments given as an array are quoted for you; a string is used as written. The wrapper expands `%NAME%` environment variables found in any value.
 
 See the [winsv README](https://github.com/vision10/winsv#configuration) for details on each setting.
+
+### Failures and restarts
+
+Nothing in this package restarts your script: the wrapper tells Windows that the service failed and Windows applies `onfailure`.
+
+| What happens | For Windows | What follows |
+|---|---|---|
+| `stop()`, `restart()`, Windows shutting down | a normal stop | nothing |
+| the script exits with code 0 | a normal stop | nothing: the service stays stopped |
+| the script exits with another code, or is killed | a failure | the `onfailure` actions |
+| the health check fails several times in a row | a failure | the script is stopped, then the `onfailure` actions |
+
+- **Without `onfailure` a failed service stays stopped.** That includes a service stopped by its health check.
+- With three actions, Windows uses the first for the first failure, the second for the next one and the last for every failure after that: delays of 5, 30 and 120 seconds restart quickly once and then slow down.
+- The count of failures goes back to zero after `resetfailure` without one.
+
+A script can be alive and of no use: a blocked event loop, a deadlock, a connection pool that never recovers. Windows only sees a running process. `healthCheck` makes the wrapper ask the script at an interval, and stop it as a failure when it stops answering:
+
+```js
+healthCheck: {
+  url: 'http://127.0.0.1:3000/health', // healthy when a GET is answered with a 2xx status (http only)
+  // tcp: 'localhost:5432',            // or: the connection is accepted
+  // port: 3000,                       // the same on 127.0.0.1
+  // executable: 'curl.exe', arguments: ['-fsS', 'https://localhost/health'], // or: a command that exits with 0
+  interval: 30,                        // seconds between two checks, default 30
+  timeout: 5,                          // seconds a check may take, default 5
+  failures: 3,                         // failed checks in a row that make a failure, default 3
+  startDelay: 60,                      // seconds before the first check, default: one interval
+},
+onfailure: [{ action: 'restart', delay: 10 }],
+```
+
+A string is a short form: `healthCheck: 'http://127.0.0.1:3000/health'` or `healthCheck: 'localhost:5432'`; a number is a port on 127.0.0.1. Prefer `url` for a server: a script whose event loop is blocked still accepts connections, so `tcp` does not notice. A script without a port can use a command, for example one that checks how old a file written by the script is. Each failed check is written to `<id>.wrapper.log` with its reason.
 
 ### Service account
 
@@ -152,6 +185,164 @@ logOnAs: { account: 'corp\\bob', password: process.env.SVC_PASSWORD, allowservic
 - `svc.install({ user, password })` sets the account for that installation only and replaces `logOnAs`.
 - A password is **never written to the configuration file** and never appears on a command line: the wrapper reads it from its standard input.
 - Do not keep the password in your source: read it from the environment or a secret store.
+
+### Examples
+
+These are the [examples of the winsv README](https://github.com/vision10/winsv#examples), written as options. Each comment names the element of `<id>.xml` the option writes, so a configuration written by hand, for winsv or WinSW, can be turned into options. To see the file an object produces without installing anything:
+
+```js
+const { generateXml } = require('win-sv');
+console.log(generateXml(options));
+```
+
+or `win-sv xml --config service.json`.
+
+#### A Node.js script with its own environment
+
+```js
+new Service({
+  id: 'MyApp',                                  // <id>
+  name: 'My application',                       // <name>
+  description: 'Serves the shop on port 8080',  // <description>
+  execPath: 'C:\\Program Files\\nodejs\\node.exe', // <executable>, default: the node.exe running the install
+  execOptions: ['--max-old-space-size=4096'],   // <arguments>: execOptions, then script, then scriptOptions
+  script: 'C:\\apps\\myapp\\server.js',
+  scriptOptions: ['--port=8080'],
+  cwd: 'C:\\apps\\myapp',                       // <workingdirectory>, default: the folder of the script
+  env: {                                        // <env name="" value=""/>, one per variable
+    NODE_ENV: 'production',
+    DATA_DIR: '%BASE%\\data',                   // %BASE% is the wrapper folder, expanded by the wrapper
+  },
+  priority: 'belownormal',                      // <priority>
+  stoptimeout: 30,                              // <stoptimeout>30 sec</stoptimeout>
+});
+```
+
+#### Another program than Node.js
+
+```js
+new Service({
+  id: 'Worker',
+  execPath: 'python',                           // a bare name is looked up on PATH by the service
+  scriptOptions: ['-u', 'C:\\apps\\worker\\main.py'], // <arguments>, used as they are when there is no script
+  cwd: 'C:\\apps\\worker',
+});
+```
+
+#### Restarts after a crash
+
+```js
+onfailure: [                                    // <onfailure action="" delay=""/>, at most 3
+  { action: 'restart', delay: 5 },              // delay="5 sec"
+  { action: 'restart', delay: 30 },
+  { action: 'restart', delay: '2 min' },        // a string is written as it is
+],
+resetfailure: '1 hour',                         // <resetfailure>
+```
+
+Quickly the first time, then more slowly. To restart twice and then leave it stopped, end with `{ action: 'none' }`; a single action can be written as a string, `onfailure: 'restart'`.
+
+#### A hung process
+
+```js
+healthCheck: { tcp: '127.0.0.1:5432', interval: '1 min' }, // <healthcheck><tcp/><interval/></healthcheck>
+onfailure: [{ action: 'restart', delay: 10 }],
+```
+
+```js
+healthCheck: {
+  executable: 'curl.exe',                       // <executable>
+  arguments: ['-fsS', 'https://localhost:8443/health'], // <arguments>
+  timeout: 10,                                  // <timeout>10 sec</timeout>
+  startDelay: '2 min',                          // <startdelay>
+},
+```
+
+See [Failures and restarts](#failures-and-restarts) for the `url` probe and the defaults.
+
+#### Starting and the services it needs
+
+```js
+startmode: 'automatic',                         // <startmode>: 'automatic' | 'manual' | 'disabled' | 'boot' | 'system'
+delayedAutoStart: true,                         // <delayedAutoStart>
+depend: ['Tcpip', 'MSSQLSERVER'],               // <depend>, one per service; a string 'Tcpip,MSSQLSERVER' works too
+```
+
+#### The account it runs as
+
+```js
+logOnAs: 'LocalService',                        // <serviceaccount><username>NT AUTHORITY\LocalService</username>
+logOnAs: { account: 'corp\\svc-myapp' },        // <username>corp\svc-myapp</username><prompt>dialog</prompt>
+```
+
+A `<password>` element is never written: give `password` in `logOnAs` or `install({ user, password })`, and it is passed to the wrapper on its standard input. See [Service account](#service-account).
+
+#### A program stopped by a command
+
+```js
+new Service({
+  id: 'nginx',
+  execPath: 'C:\\nginx\\nginx.exe',             // <executable>
+  startarguments: ['-p', 'C:\\nginx'],          // <startarguments>
+  stoparguments: ['-p', 'C:\\nginx', '-s', 'quit'], // <stoparguments>
+});
+```
+
+With `stoparguments`, the start command line goes to `<startarguments>` instead of `<arguments>`: either `startarguments`, or what `execOptions`, `script` and `scriptOptions` would have written. When another program does the stop, name it in `stopexecutable`; it is written only together with `stoparguments`:
+
+```js
+stopexecutable: 'C:\\apps\\myapp\\stop.cmd',    // <stopexecutable>
+stoparguments: ['%SERVICE_PID%'],               // the id of the process started by the service
+```
+
+#### Commands before and after
+
+```js
+prestart: {                                     // <prestart>; also poststart, prestop, poststop
+  executable: 'C:\\apps\\myapp\\migrate.cmd',   // required
+  stdoutPath: '%BASE%\\migrate.log',
+},
+poststop: {
+  executable: 'powershell.exe',
+  arguments: ['-NoProfile', '-File', 'C:\\apps\\myapp\\cleanup.ps1'],
+  stderrPath: '%BASE%\\cleanup.err.log',
+},
+```
+
+#### Logs
+
+```js
+logpath: 'D:\\logs\\myapp',                     // <logpath>
+log: {                                          // <log mode="roll-by-size-time">
+  mode: 'roll-by-size-time',
+  sizeThreshold: 51200,                         // <sizeThreshold>, KB
+  pattern: 'yyyyMMdd',                          // <pattern>
+  autoRollAtTime: '00:00:00',                   // <autoRollAtTime>
+  keepFiles: 30,                                // <keepFiles>
+  combine: true,                                // <combine>
+  timestamp: 'yyyy-MM-dd HH:mm:ss',             // <timestamp>
+  wrapper: false,                               // <wrapper>
+},
+```
+
+`log: 'reset'` is short for `log: { mode: 'reset' }`. `roll-by-size` always writes `sizeThreshold` and `keepFiles`, and the time based modes `pattern`, with the defaults when they are not given. The winsv mode `roll` has no option.
+
+#### Who may start and stop it
+
+```js
+// the defaults of Windows, plus: every signed-in user may start, stop and query it
+securityDescriptor: 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCSWRPWPLO;;;AU)',
+```
+
+#### Shutdown of Windows, desktop, detached processes
+
+```js
+preshutdown: true,                              // <preshutdown>
+preshutdownTimeout: '3 min',                    // <preshutdownTimeout>
+keepDetached: true,                             // <keepDetached>
+autoRefresh: false,                             // <autoRefresh>; with false, changes apply only on svc.refresh()
+interactive: true,                              // <interactive>, LocalSystem only
+```
 
 ### Methods
 
@@ -205,8 +396,7 @@ win-sv uninstall --script C:\app\server.js --id MyApp --remove-files
 win-sv list spool
 ```
 
-Commands: `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `logs`, `list` and `xml` (print the generated configuration).
-`--config service.json` loads any option listed above from a JSON or JS file. Run `win-sv --help` for everything.
+Commands: `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `logs`, `list` and `xml` (print the generated configuration). `--config service.json` loads any option listed above from a JSON or JS file. Run `win-sv --help` for everything.
 
 Use the same `--script`, `--id` (and `--dest` if used) for every command, they locate the wrapper folder.
 
@@ -232,8 +422,7 @@ await services.stop('Spooler');       // also stops the services depending on it
 await services.restart('Spooler');    // one UAC prompt for both steps
 ```
 
-`state` is one of `running`, `stopped`, `start-pending`, `stop-pending`, `paused`, `pause-pending`, `continue-pending`.
-`start`, `stop` and `restart` reject with code `1060` when the service does not exist, and ask for elevation when the current process may not control the service.
+`state` is one of `running`, `stopped`, `start-pending`, `stop-pending`, `paused`, `pause-pending`, `continue-pending`. `start`, `stop` and `restart` reject with code `1060` when the service does not exist, and ask for elevation when the current process may not control the service.
 
 ## Processes
 
@@ -250,8 +439,7 @@ await win.process.kill(pidOrName[, force]);       // taskkill
 await win.process.kill(pidOrName, filter, force); // with a taskkill filter, e.g. 'STATUS eq NOT RESPONDING'
 ```
 
-- `memory` is in bytes. The list is read from WMI; if that fails `tasklist` is used instead and `ppid`, `path`,
-  `commandLine` and `startTime` are missing. `{ source: 'tasklist' }` or `{ source: 'wmi' }` forces one.
+- `memory` is in bytes. The list is read from WMI; if that fails `tasklist` is used instead and `ppid`, `path`, `commandLine` and `startTime` are missing. `{ source: 'tasklist' }` or `{ source: 'wmi' }` forces one.
 - Killing by name can end several processes.
 - A forced kill of a process the current user has no rights on is retried elevated (UAC prompt).
 - `process.start`, `stop` and `restart` are the same functions as in `services`.
@@ -280,22 +468,16 @@ await log.success('It worked.'[, code]);
 
 ## PowerShell
 
-Service and process queries, and the UAC prompts shown by this package, go through PowerShell. PowerShell 7
-(`pwsh`) is used when it is installed, from its default location or from `PATH`; otherwise Windows PowerShell 5.1, where Windows still ships it. Set `WIN_SV_POWERSHELL` to the path of the executable to choose it yourself.
+Service and process queries, and the UAC prompts shown by this package, go through PowerShell. PowerShell 7 (`pwsh`) is used when it is installed, from its default location or from `PATH`; otherwise Windows PowerShell 5.1, where Windows still ships it. Set `WIN_SV_POWERSHELL` to the path of the executable to choose it yourself.
 
-The process started as administrator is never a `pwsh` found through `PATH`, only one from the default location, from `WIN_SV_POWERSHELL`, or Windows PowerShell.
-The service commands themselves (`install`, `start`, `stop`...) do not need PowerShell.
+The process started as administrator is never a `pwsh` found through `PATH`, only one from the default location, from `WIN_SV_POWERSHELL`, or Windows PowerShell. The service commands themselves (`install`, `start`, `stop`...) do not need PowerShell.
 
 ### Known issue: elevation blocked by Microsoft Defender
 
 A UAC prompt of this package starts a hidden, elevated PowerShell with its script as an encoded command. Microsoft Defender scores such command lines with a machine-learning model and now and then blocks one before the prompt is shown. Whether it does depends on the text of the command, so the same call with other arguments goes through.
 
-- What you see: the call rejects with `This command cannot be run due to the error: Access is denied.` and no
-  prompt appears. Defender may show a notification naming `Trojan:Win32/Commando.C!ml` or
-  `!#SLF:CMD_HSTR:General.ML.B`, and logs the command line in the event log
-  `Microsoft-Windows-Windows Defender/Operational` (events 1116 and 1117).
-- What is affected: `services.start`, `stop` and `restart`, a forced `process.kill`,
-  `EventLogger.registerEventSource()`, the helpers `cmd.elevate`, `cmd.elevateAll` and `cmd.admin`, uninstalling a running service, and `npm run test:acceptance`.
+- What you see: the call rejects with `This command cannot be run due to the error: Access is denied.` and no prompt appears. Defender may show a notification naming `Trojan:Win32/Commando.C!ml` or `!#SLF:CMD_HSTR:General.ML.B`, and logs the command line in the event log `Microsoft-Windows-Windows Defender/Operational` (events 1116 and 1117).
+- What is affected: `services.start`, `stop` and `restart`, a forced `process.kill`, `EventLogger.registerEventSource()`, the helpers `cmd.elevate`, `cmd.elevateAll` and `cmd.admin`, uninstalling a running service, and `npm run test:acceptance`.
 - What is not: installing, starting and stopping a `Service`. The wrapper asks for administrator rights itself, without PowerShell.
 - Until this is fixed: run from an elevated terminal, where nothing has to be elevated.
 
@@ -303,7 +485,7 @@ A UAC prompt of this package starts a hidden, elevated PowerShell with its scrip
 
 Windows cannot run a script as a service directly: a service has to be a program that talks to the service manager. That program is [winsv](https://github.com/vision10/winsv), a small wrapper written in Rust for this package. Each service gets its own copy, which starts your script, writes its output to the log files, passes on the stop request and tells Windows when the script has failed.
 
-- One executable of about 500 KB, with no .NET and no runtime to install. The 64-bit and 32-bit builds of v0.1.1 are bundled; nothing is downloaded when you install the package or a service.
+- One executable of about 500 KB, with no .NET and no runtime to install. The 64-bit and 32-bit builds of v0.2.0 are bundled; nothing is downloaded when you install the package or a service.
 - The wrapper and your script live and die together: neither can be left running without the other.
 - The password of a service account never appears on a command line.
 - It reads the configuration format of WinSW v3. A few WinSW settings are not supported, see [Differences from WinSW](https://github.com/vision10/winsv#differences-from-winsw).
@@ -321,17 +503,15 @@ npm run test:acceptance
 
 ### WinSW
 
-[WinSW](https://github.com/winsw/winsw) v3, which this package bundled before, still works as a wrapper:
-download `WinSW-net461.exe` or `WinSW-x64.exe` and name it in `wrapperExe`. A wrapper that is not winsv is driven like WinSW, which changes a few things:
+[WinSW](https://github.com/winsw/winsw) v3, which this package bundled before, still works as a wrapper: download `WinSW-net461.exe` or `WinSW-x64.exe` and name it in `wrapperExe`. A wrapper that is not winsv is driven like WinSW, which changes a few things:
 
 - The options `download` (files fetched before the service starts), `beeponshutdown` and the method `customize()` work. winsv does not have them.
-- `keepDetached` and the `log` options `combine`, `timestamp`, `rollOnStart`, `wrapper` and `keepFiles` for the time based modes are ignored.
+- `healthCheck`, `keepDetached` and the `log` options `combine`, `timestamp`, `rollOnStart`, `wrapper` and `keepFiles` for the time based modes are ignored.
 - The password of a service account is passed on the command line of the wrapper while the service is being installed, where other processes of the machine can read it for that moment.
 - The account is given the "Log on as a service" right only with `allowservicelogon: true`.
 - The .NET build needs .NET Framework 4.6.1 or newer.
 
-A service installed by an earlier version keeps its copy of WinSW and keeps working. `install({ overwrite: true })`
-replaces the copy with winsv; stop the service first, a running executable cannot be replaced.
+A service installed by an earlier version keeps its copy of WinSW and keeps working. `install({ overwrite: true })` replaces the copy with winsv; stop the service first, a running executable cannot be replaced.
 
 ## Tests
 
@@ -351,4 +531,4 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE). Bundles [winsv](https://github.com/vision10/winsv) v0.1.1 (64-bit and 32-bit builds), also MIT, see `bin/winsv.LICENSE.txt`.
+[MIT](LICENSE). Bundles [winsv](https://github.com/vision10/winsv) v0.2.0 (64-bit and 32-bit builds), also MIT, see `bin/winsv.LICENSE.txt`.

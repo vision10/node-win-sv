@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 
 const win = require('../../index');
-const { script, waitFor, exec, ask, server, tmpDir, removeDir } = require('./helpers');
+const { script, waitFor, isWinSW, exec, ask, server, tmpDir, removeDir } = require('./helpers');
 
 const PORT = 39417;
 const SOURCE = 'win-sv acceptance test';
@@ -153,6 +153,21 @@ test('stop lets the script shut down by itself', async () => {
   assert.equal(await svc.isRunning(), false);
   assert.equal(fs.readFileSync(stopFile, 'utf8'), 'stopped by SIGINT');
   await assert.rejects(ask(PORT));
+});
+
+test('healthCheck stops a hung script as a failure and onfailure restarts it', { skip: isWinSW && 'WinSW has no health check' }, async () => {
+  await svc.refresh({ healthCheck: { url: `http://127.0.0.1:${PORT}/health`, interval: 1, timeout: 1, failures: 2, startDelay: 1 } });
+  try {
+    await svc.start();
+    const healthy = await server(PORT);
+    await ask(PORT, '/hang');
+    const restarted = await server(PORT, healthy.pid, 60000);
+    assert.notEqual(restarted.pid, healthy.pid);
+    assert.match(await svc.logs({ type: 'wrapper' }), /not healthy/i);
+  } finally {
+    await svc.stop().catch(() => {});
+    await svc.refresh({ healthCheck: undefined });
+  }
 });
 
 test('services.start, restart and stop by name', async () => {

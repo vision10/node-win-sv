@@ -17,10 +17,10 @@ function exec(file, args, options) {
   });
 }
 
-/** Asks the fixture server listening on `port` about its process. */
-function ask(port) {
+/** Asks the fixture server listening on `port` about its process. `/hang` also makes it stop answering. */
+function ask(port, urlPath = '/') {
   return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, timeout: 2000, agent: false }, res => {
+    const req = http.get({ host: '127.0.0.1', port, path: urlPath, timeout: 2000, agent: false }, res => {
       let body = '';
       res.on('data', chunk => { body += chunk });
       res.on('end', () => resolve(JSON.parse(body)));
@@ -31,11 +31,11 @@ function ask(port) {
 }
 
 /** Waits for the server on `port` to answer, optionally from another process than `notPid`. */
-function server(port, notPid) {
+function server(port, notPid, timeout) {
   return waitFor('the service to answer on port ' + port, async () => {
     const info = await ask(port);
     return info.pid !== notPid && info;
-  });
+  }, timeout);
 }
 
 function tmpDir() {

@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { script, waitFor, wrapper, exec, ask, server, tmpDir, removeDir } = require('./helpers');
+const { script, sleep, waitFor, wrapper, isWinSW, exec, ask, server, tmpDir, removeDir } = require('./helpers');
 
 const ID = 'win-sv-contract';
 const PORT = 39418;
@@ -30,7 +30,7 @@ const taskkill = path.join(process.env.SystemRoot, 'System32', 'taskkill.exe');
 
 // Every element the package can generate that changes how the service behaves. The wrapper finds this
 // file by its own name: <id>.exe reads <id>.xml in the same folder.
-const config = description => `<service>
+const config = (description, extra = '') => `<service>
 	<id>${ID}</id>
 	<name>win-sv contract test</name>
 	<description>${description}</description>
@@ -43,7 +43,7 @@ const config = description => `<service>
 	<startmode>manual</startmode>
 	<stoptimeout>10 sec</stoptimeout>
 	<resetfailure>60 sec</resetfailure>
-	<onfailure action="restart" delay="1 sec"/>
+	<onfailure action="restart" delay="1 sec"/>${extra}
 </service>
 `;
 
@@ -145,6 +145,35 @@ test('refresh applies a changed file without reinstalling', async () => {
   const res = await wrap('refresh');
   assert.equal(res.code, 0, res.stdout + res.stderr);
   assert.ok((await exec(sc, ['qdescription', ID])).stdout.includes('after refresh'));
+});
+
+const healthCheck = `
+	<healthcheck>
+		<url>http://127.0.0.1:${PORT}/health</url>
+		<interval>1 sec</interval>
+		<timeout>1 sec</timeout>
+		<failures>2</failures>
+		<startdelay>1 sec</startdelay>
+	</healthcheck>`;
+
+test('a process that no longer answers <healthcheck> is stopped as a failure and restarted', { skip: isWinSW && 'WinSW has no health check' }, async () => {
+  fs.writeFileSync(xml, '\ufeff' + config('after refresh', healthCheck).replace(/\n/g, '\r\n'), 'utf8');
+  try {
+    const res = await wrap('start');
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    const healthy = await server(PORT);
+    await sleep(3000);
+    assert.equal((await ask(PORT)).pid, healthy.pid, 'a process that answers is left alone');
+
+    await ask(PORT, '/hang');
+    // two failed checks, then <stoptimeout> before the hung process is killed, then <onfailure>
+    await server(PORT, healthy.pid, 60000);
+    assert.equal(await status(), 'Active (running)');
+  } finally {
+    await wrap('stop');
+    fs.writeFileSync(xml, '\ufeff' + config('after refresh').replace(/\n/g, '\r\n'), 'utf8');
+  }
+  assert.equal(await status(), 'Inactive (stopped)');
 });
 
 test('a file that cannot be read fails every command', async () => {

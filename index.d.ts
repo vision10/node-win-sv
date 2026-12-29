@@ -41,6 +41,27 @@ export interface LogOptions {
   wrapper?: boolean;
 }
 
+/** One of `url`, `tcp`, `port` or `executable` says how the service is asked whether it still works. */
+export interface HealthCheck {
+  /** `http://127.0.0.1:3000/health`: healthy when a GET is answered with a 2xx status. Not https. */
+  url?: string;
+  /** `host:port`: healthy when the connection is accepted */
+  tcp?: string;
+  /** The same on 127.0.0.1 */
+  port?: number;
+  /** A command: healthy when it ends with exit code 0 */
+  executable?: string;
+  arguments?: Arguments;
+  /** Time between two checks, default 30 seconds */
+  interval?: Duration;
+  /** How long a check may take, default 5 seconds */
+  timeout?: Duration;
+  /** Failed checks in a row after which the service counts as failed, default 3 */
+  failures?: number;
+  /** Time before the first check, default: one interval */
+  startDelay?: Duration;
+}
+
 export interface FailureAction {
   action: 'restart' | 'reboot' | 'none';
   delay?: Duration;
@@ -116,6 +137,11 @@ export interface ServiceConfig {
   autoRefresh?: boolean;
   /** Not with WinSW: processes the service started detached (and unref'd) are not stopped with it */
   keepDetached?: boolean;
+  /**
+   * Not with WinSW: stops a service that is alive but no longer answers, as a failure, so that `onfailure` applies.
+   * A string is a URL or a `host:port`, a number a port on 127.0.0.1.
+   */
+  healthCheck?: HealthCheck | string | number;
   interactive?: boolean;
   /** Only with WinSW as the wrapper */
   beeponshutdown?: boolean;

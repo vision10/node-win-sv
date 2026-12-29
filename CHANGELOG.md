@@ -1,11 +1,23 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+
+- `healthCheck`: the wrapper asks the service at an interval whether it still works (an HTTP address, a TCP port or a command) and, after several failed checks in a row, stops it as a failure so that `onfailure` applies. Needs winsv 0.2.0.
+- README: what counts as a failure and how restarts work.
+- README: examples that write each setting of the wrapper configuration from options, matching the examples of the winsv README.
+- Acceptance tests: a hung process is stopped by its health check and restarted by `onfailure`, both through the wrapper contract and through `Service`.
+
+### Changed
+
+- Bundles [winsv](https://github.com/vision10/winsv) v0.2.0 (64-bit and 32-bit builds). A service installed with 1.0.0 keeps its copy of winsv 0.1.1, which ignores `healthCheck`: stop it and run `install({ overwrite: true })` to replace the copy.
+
 ## 1.0.0
 
 ### Changed
 
-- Bundles [winsv](https://github.com/vision10/winsv) v0.1.1, a native wrapper of 0.5 MB that needs no .NET and reads the configuration format of WinSW v3, instead of WinSW v2.11.0 (17 MB). A 32-bit build is included and used by a 32-bit Node.js.
-Services installed with 0.x keep running with their old wrapper; uninstall them with the old version before reinstalling.
+- Bundles [winsv](https://github.com/vision10/winsv) v0.1.1, a native wrapper of 0.5 MB that needs no .NET and reads the configuration format of WinSW v3, instead of WinSW v2.11.0 (17 MB). A 32-bit build is included and used by a 32-bit Node.js. Services installed with 0.x keep running with their old wrapper; uninstall them with the old version before reinstalling.
 - WinSW v3 can still be used through `wrapperExe` or `WIN_SV_EXE`. `download`, `beeponshutdown` and `customize()` only work with it.
 - Installing and starting is one command of the wrapper, and the password of a service account is written to its standard input instead of its command line.
 - A service account is given the "Log on as a service" right unless `allowservicelogon` is `false`.

@@ -76,6 +76,24 @@ test('install and start are one command', async t => {
   assert.deepEqual(events, ['install', 'start', 'install']);
 });
 
+test('healthCheck is written as <healthcheck>', () => {
+  const check = healthCheck => (/<healthcheck>([\s\S]*)<\/healthcheck>/.exec(winsw.generateXml({ id: 'svc', script, healthCheck })) || [])[1].replace(/\s+/g, '');
+  assert.equal(check('http://127.0.0.1:3000/health'), '<url>http://127.0.0.1:3000/health</url>');
+  assert.equal(check('localhost:5432'), '<tcp>localhost:5432</tcp>');
+  assert.equal(check(3000), '<tcp>127.0.0.1:3000</tcp>');
+  assert.equal(check({ port: 3000, interval: 10, timeout: '2 sec', failures: 5, startDelay: 60 }),
+    '<tcp>127.0.0.1:3000</tcp><interval>10sec</interval><timeout>2sec</timeout><startdelay>60sec</startdelay><failures>5</failures>');
+  assert.equal(check({ tcp: '[::1]:80', startDelay: 0 }), '<tcp>[::1]:80</tcp><startdelay>0sec</startdelay>');
+  assert.equal(check({ executable: 'curl.exe', arguments: ['-fsS', 'https://localhost/a b'] }),
+    '<executable>curl.exe</executable><arguments>-fsS"https://localhost/ab"</arguments>');
+  assert.ok(!winsw.generateXml({ id: 'svc', script }).includes('healthcheck'));
+
+  for (const wrong of [{}, { interval: 5 }, { url: 'http://a', port: 1 }, 'https://localhost/health', { url: 'localhost/health' },
+    { tcp: 'localhost' }, { port: 70000 }, { port: '80' }, { port: 80, failures: 0 }, { port: 80, failures: 1.5 }]) {
+    assert.throws(() => check(wrong), /healthCheck/, JSON.stringify(wrong));
+  }
+});
+
 test('the options only winsv understands are written to the file', t => {
   const xml = winsw.generateXml({
     id: 'svc', script, keepDetached: true,
